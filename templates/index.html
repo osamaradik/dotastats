@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Главная{% endblock %}
+{% block content %}
+<section class="hero-banner">
+  <h1>Статистика и патчи Dota 2</h1>
+  <p>Герои, предметы и изменения по патчам в одном месте.</p>
+  <div class="cta">
+    <a class="btn" href="{{ url_for('heroes') }}">Все герои</a>
+    <a class="btn ghost" href="{{ url_for('patches') }}">Последние патчи</a>
+  </div>
+</section>
+
+{% if n_heroes == 0 %}
+  <div class="flash error">База данных пуста. Выполните <code>python manage.py update</code> (или <code>python manage.py seed</code> для демо-данных).</div>
+{% else %}
+  <div class="grid2">
+    <section>
+      <h2>Лучший винрейт{% if patch %} <small>(патч {{ patch }})</small>{% endif %}</h2>
+      <table class="tbl">
+        <tr><th>Герой</th><th>Винрейт</th><th>Пикрейт</th></tr>
+        {% for h in top %}
+        <tr>
+          <td><a class="hl" href="{{ url_for('hero', hero_id=h.id) }}"><img class="ic" src="{{ h.img|img_url }}" alt="" onerror="this.style.visibility='hidden'">{{ h.localized_name }}</a></td>
+          <td>{{ h.wr }}%</td><td>{{ h.pr }}%</td>
+        </tr>
+        {% else %}<tr><td colspan="3">Статистики пока нет.</td></tr>{% endfor %}
+      </table>
+    </section>
+    <section>
+      <h2>Последний патч</h2>
+      {% if latest_patch %}
+        <p><a class="hl" href="{{ url_for('patch', name=latest_patch.name) }}">Патч {{ latest_patch.name }}</a> от {{ latest_patch.date }}</p>
+      {% else %}<p>Патчей пока нет.</p>{% endif %}
+      <p class="muted">Героев в базе: {{ n_heroes }}</p>
+    </section>
+  </div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Админ-панель{% endblock %}
+{% block content %}
+<h1>Админ-панель</h1>
+<form method="post" action="{{ url_for('admin_logout') }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn ghost">Выйти</button></form>
+
+<h2>Обновление данных</h2>
+<p>Последнее обновление: {{ last_update }}</p>
+{% if last_error %}<div class="flash error">Последняя ошибка: {{ last_error }}</div>{% endif %}
+<form method="post" action="{{ url_for('admin_update') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+  <button class="btn">Обновить из OpenDota сейчас</button></form>
+
+<h2>Добавить изменение патча</h2>
+<form method="post" action="{{ url_for('admin_add_change') }}" class="filters">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  <label>Патч <select name="patch">{% for p in patches %}<option>{{ p.name }}</option>{% endfor %}</select></label>
+  <label>Тип <select name="kind">{% for k, v in KINDS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+  <label>Категория <select name="category">{% for k, v in CATEGORIES.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+  <label>Герой / предмет (точное название) <input name="target" required maxlength="80"></label>
+  <label>Текст изменения <input name="text" required maxlength="500" size="40"></label>
+  <button class="btn" type="submit">Добавить</button>
+</form>
+
+<h2>Последние записи</h2>
+{% for c in changes %}
+<div class="change {{ c.category }}"><b>{{ c.patch }}</b> · {{ c.target_name }} · {{ CATEGORIES[c.category] }}: {{ c.text }}
+  <form method="post" action="{{ url_for('admin_delete_change', cid=c.id) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="link">удалить</button></form></div>
+{% else %}<p class="muted">Записей нет.</p>{% endfor %}
+{% endblock %}

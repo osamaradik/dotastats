@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Поиск{% endblock %}
+{% block content %}
+<h1>Поиск{% if q %}: «{{ q }}»{% endif %}</h1>
+{% if not q %}<p>Введите название героя или предмета.</p>
+{% elif not res_h and not res_i %}<p>Ничего не найдено.</p>
+{% else %}
+  {% if res_h %}<h2>Герои</h2><div class="cards">{% for h in res_h %}
+    <a class="card" href="{{ url_for('hero', hero_id=h.id) }}"><img src="{{ h.img|img_url }}" alt="" onerror="this.style.visibility='hidden'"><b>{{ h.localized_name }}</b></a>{% endfor %}</div>{% endif %}
+  {% if res_i %}<h2>Предметы</h2><div class="cards">{% for i in res_i %}
+    <a class="card" href="{{ url_for('item', item_id=i.id) }}"><img src="{{ i.img|img_url }}" alt="" onerror="this.style.visibility='hidden'"><b>{{ i.name }}</b></a>{% endfor %}</div>{% endif %}
+{% endif %}
+{% endblock %}

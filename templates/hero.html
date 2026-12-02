@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ h.localized_name }}{% endblock %}
+{% block content %}
+<div class="head">
+  <img class="portrait" src="{{ h.img|img_url }}" alt="" onerror="this.style.visibility='hidden'">
+  <div>
+    <h1>{{ h.localized_name }}</h1>
+    <span class="tag attr-{{ h.primary_attr }}">{{ h.primary_attr|attr_ru }}</span>
+    {% if h.attack_type %}<span class="tag">{{ 'Ближний бой' if h.attack_type == 'Melee' else 'Дальний бой' }}</span>{% endif %}
+    {% for r in h.role_list %}<span class="tag">{{ ROLES_RU.get(r, r) }}</span>{% endfor %}
+    <p><a class="btn ghost" href="{{ url_for('compare', a=h.id) }}">Сравнить с другим героем</a></p>
+  </div>
+</div>
+
+<div class="grid2">
+  <section>
+    <h2>Характеристики</h2>
+    <table class="tbl">
+      <tr><td>Сила</td><td>{{ h.base_str }} (+{{ h.str_gain }})</td></tr>
+      <tr><td>Ловкость</td><td>{{ h.base_agi }} (+{{ h.agi_gain }})</td></tr>
+      <tr><td>Интеллект</td><td>{{ h.base_int }} (+{{ h.int_gain }})</td></tr>
+      <tr><td>Здоровье</td><td>{{ h.base_health|round|int if h.base_health is not none else '—' }}</td></tr>
+      <tr><td>Мана</td><td>{{ h.base_mana|round|int if h.base_mana is not none else '—' }}</td></tr>
+      <tr><td>Броня</td><td>{{ h.base_armor if h.base_armor is not none else '—' }}</td></tr>
+      <tr><td>Урон</td><td>{{ h.attack_min|int }}–{{ h.attack_max|int }}</td></tr>
+      <tr><td>Дальность атаки</td><td>{{ h.attack_range|int if h.attack_range is not none else '—' }}</td></tr>
+      <tr><td>Скорость</td><td>{{ h.move_speed|int if h.move_speed is not none else '—' }}</td></tr>
+    </table>
+  </section>
+  <section>
+    <h2>Статистика</h2>
+    {% if patches %}
+    <form method="get" class="inline">
+      <label>Патч
+        <select name="patch" onchange="this.form.submit()">
+          {% for p in patches %}<option value="{{ p }}" {{ 'selected' if p == patch }}>{{ p }}</option>{% endfor %}
+        </select></label>
+      <noscript><button class="btn" type="submit">Показать</button></noscript>
+    </form>{% endif %}
+    {% if h.wr is not none %}
+    <table class="tbl">
+      <tr><td>Винрейт</td><td>{{ h.wr }}%</td></tr>
+      <tr><td>Пикрейт (доля от всех выборов)</td><td>{{ h.pr }}%</td></tr>
+      <tr><td>Матчей</td><td>{{ h.picks }}</td></tr>
+    </table>
+    {% else %}<p class="muted">Для этого патча статистики нет.</p>{% endif %}
+    <p class="muted">Данные обновлены: {{ last_update }}</p>
+  </section>
+</div>
+
+<h2>Изменения по патчам</h2>
+{% for c in changes %}
+  <div class="change {{ c.category }}"><b>{{ c.patch }}</b> · {{ CATEGORIES[c.category] }}: {{ c.text }}</div>
+{% else %}<p class="muted">Записей об изменениях пока нет.</p>{% endfor %}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ it.name }}{% endblock %}
+{% block content %}
+<div class="head">
+  <img class="portrait" src="{{ it.img|img_url }}" alt="" onerror="this.style.visibility='hidden'">
+  <div><h1>{{ it.name }}</h1><p>Стоимость: {{ it.cost if it.cost is not none else '—' }} золота</p></div>
+</div>
+{% if it.notes %}<p>{{ it.notes }}</p>{% endif %}
+<h2>Рецепт</h2>
+{% if comps %}<ul>{% for c in comps %}<li>{% if c.id %}<a class="hl" href="{{ url_for('item', item_id=c.id) }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="muted">Предмет не собирается из компонентов.</p>{% endif %}
+<h2>Изменения по патчам</h2>
+{% for c in changes %}<div class="change {{ c.category }}"><b>{{ c.patch }}</b> · {{ CATEGORIES[c.category] }}: {{ c.text }}</div>
+{% else %}<p class="muted">Записей об изменениях пока нет.</p>{% endfor %}
+{% endblock %}

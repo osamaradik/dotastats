@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Патчи{% endblock %}
+{% block content %}
+<h1>История патчей</h1>
+<table class="tbl">
+  <tr><th>Патч</th><th>Дата</th><th>Записей об изменениях</th></tr>
+  {% for p in patches %}
+  <tr><td><a class="hl" href="{{ url_for('patch', name=p.name) }}">{{ p.name }}</a></td><td>{{ p.date }}</td><td>{{ p.n }}</td></tr>
+  {% else %}<tr><td colspan="3">Патчей пока нет.</td></tr>{% endfor %}
+</table>
+{% endblock %}
