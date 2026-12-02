@@ -1,8 +1,10 @@
 """Автотесты (запуск: python -m unittest discover -s tests -v). Соответствуют чек-листу из лабораторной 9."""
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,9 +14,21 @@ from app import create_app  # noqa: E402
 from seed_data import seed  # noqa: E402
 
 
+def query(db, sql, params=()):
+    """Запрос к БД с обязательным закрытием файла (на Windows занятый файл нельзя удалить)."""
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def execute(db, sql, params=()):
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(sql, params)
+        conn.commit()
+
+
 class AppTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.db = os.path.join(self.tmp.name, "t.db")
         seed(self.db)
         self.app = create_app({"TESTING": True, "DATABASE": self.db, "ADMIN_PASSWORD": "pw"})
@@ -149,7 +163,7 @@ class AppTest(unittest.TestCase):
 
 class UpdaterTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.db = os.path.join(self.tmp.name, "u.db")
 
     def tearDown(self):
@@ -165,35 +179,35 @@ class UpdaterTest(unittest.TestCase):
                     "recipe_x": {"id": 2, "dname": "Recipe"}}
         return [{"name": "7.99", "date": "2026-01-01T00:00:00Z", "id": 1}]
 
+    NOTES = {"7_99": {"general": ["<br>", "Default: Что-то общее"],
+                      "items": {"blink": ["Cooldown increased from 12 to 14"]},
+                      "heroes": {"antimage": {"general": ["Base damage increased by 2"],
+                                              "Title": ["<span>Hero Reworked</span>"]}}}}
+
+    def run_update(self, notes=None):
+        with mock.patch.object(updater, "fetch_json", self.fake), \
+             mock.patch.object(updater, "fetch_patchnotes", return_value=notes or self.NOTES):
+            return updater.update_all(self.db)
+
     def test_update_ok_skips_bad_records(self):
-        notes = {"7_99": {"general": ["<br>", "Default: Что-то общее"], "items": {"blink": ["Cooldown increased from 12 to 14"]},
-                          "heroes": {"antimage": {"general": ["Base damage increased by 2"], "Title": ["<span>Hero Reworked</span>"]}}}}
-        with mock.patch.object(updater, "fetch_json", self.fake), mock.patch.object(updater, "fetch_patchnotes", return_value=notes):
-            ok, _ = updater.update_all(self.db)
+        ok, _ = self.run_update()
         self.assertTrue(ok)
-        import sqlite3
-        c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM heroes").fetchone()[0], 1)
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
-        self.assertEqual(c.execute("SELECT picks, wins FROM hero_stats").fetchone(), (20, 10))
-        rows = c.execute("SELECT kind, target_name, category, text FROM patch_changes ORDER BY id").fetchall()
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM heroes")[0][0], 1)
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM items")[0][0], 1)
+        self.assertEqual(query(self.db, "SELECT picks, wins FROM hero_stats")[0], (20, 10))
+        rows = [tuple(r) for r in query(self.db, "SELECT kind, target_name, category, text FROM patch_changes ORDER BY id")]
         self.assertIn(("general", "Общее", "change", "Что-то общее"), rows)          # HTML и «Default:» вычищены
         self.assertIn(("item", "Blink Dagger", "change", "Cooldown increased from 12 to 14"), rows)  # ключ -> название
         self.assertIn(("hero", "Anti-Mage", "rework", "Hero Reworked"), rows)       # переработка распознана
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM patches WHERE name='7.99'").fetchone()[0], 1)
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM patches WHERE name='7.99'")[0][0], 1)
 
     def test_import_keeps_manual_changes_and_is_repeatable(self):
-        import sqlite3
-        notes = {"7_99": {"general": ["Один"], "items": {}, "heroes": {}}}
-        with mock.patch.object(updater, "fetch_json", self.fake), mock.patch.object(updater, "fetch_patchnotes", return_value=notes):
-            updater.update_all(self.db)
-            c = sqlite3.connect(self.db)
-            c.execute("INSERT INTO patch_changes(patch,kind,target_name,category,text) VALUES ('7.99','hero','Anti-Mage','buff','Вручную')")
-            c.commit(); c.close()
-            updater.update_all(self.db)  # повторная загрузка не дублирует записи и не стирает ручные
-        c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM patch_changes WHERE source='import'").fetchone()[0], 1)
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM patch_changes WHERE text='Вручную'").fetchone()[0], 1)
+        self.run_update({"7_99": {"general": ["Один"], "items": {}, "heroes": {}}})
+        execute(self.db, "INSERT INTO patch_changes(patch,kind,target_name,category,text) "
+                         "VALUES ('7.99','hero','Anti-Mage','buff','Вручную')")
+        self.run_update({"7_99": {"general": ["Один"], "items": {}, "heroes": {}}})  # повтор не дублирует и не стирает ручные
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM patch_changes WHERE source='import'")[0][0], 1)
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM patch_changes WHERE text='Вручную'")[0][0], 1)
 
     def test_patchnotes_failure_does_not_break_main_update(self):
         with mock.patch.object(updater, "fetch_json", self.fake), \
@@ -202,42 +216,36 @@ class UpdaterTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("тексты патчей не загружены", msg)
 
+    def test_api_down_keeps_old_data(self):
+        seed(self.db)
+        before = query(self.db, "SELECT COUNT(*) FROM heroes")[0][0]
+        with mock.patch.object(updater, "fetch_json", side_effect=ConnectionError("нет сети")):
+            ok, _ = updater.update_all(self.db)
+        self.assertFalse(ok)
+        self.assertEqual(query(self.db, "SELECT COUNT(*) FROM heroes")[0][0], before)
+        self.assertIn("нет сети", query(self.db, "SELECT value FROM meta WHERE key='last_error'")[0][0])
+
     def test_parse_builds(self):
         rows = updater.parse_builds(1, {"start_game_items": {"44": 10, "x": 5, "16": 30}, "mid_game_items": {"1": 0}})
         self.assertEqual(rows, [(1, "start_game_items", 16, 30), (1, "start_game_items", 44, 10)])
         self.assertEqual(updater.parse_builds(1, None), [])
 
     def test_update_builds(self):
-        import sqlite3
         seed(self.db)
         data = {"start_game_items": {"1": 50, "2": 10}, "late_game_items": {"3": 7}}
         with mock.patch.object(updater, "fetch_json", return_value=data):
             ok, _ = updater.update_builds(self.db, delay=0)
         self.assertTrue(ok)
-        c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT uses FROM hero_builds WHERE hero_id=2 AND phase='start_game_items' AND item_id=1").fetchone()[0], 50)
+        self.assertEqual(query(self.db, "SELECT uses FROM hero_builds WHERE hero_id=2 AND "
+                                        "phase='start_game_items' AND item_id=1")[0][0], 50)
 
     def test_migration_adds_source_column(self):
-        import sqlite3
         old = os.path.join(self.tmp.name, "old.db")
-        c = sqlite3.connect(old)
-        c.execute("CREATE TABLE patch_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, patch TEXT, kind TEXT, target_name TEXT, category TEXT, text TEXT)")
-        c.commit(); c.close()
+        execute(old, "CREATE TABLE patch_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, patch TEXT, "
+                     "kind TEXT, target_name TEXT, category TEXT, text TEXT)")
         from db import init_db
         init_db(old)
-        cols = [r[1] for r in sqlite3.connect(old).execute("PRAGMA table_info(patch_changes)")]
-        self.assertIn("source", cols)
-
-    def test_api_down_keeps_old_data(self):
-        seed(self.db)
-        import sqlite3
-        before = sqlite3.connect(self.db).execute("SELECT COUNT(*) FROM heroes").fetchone()[0]
-        with mock.patch.object(updater, "fetch_json", side_effect=ConnectionError("нет сети")):
-            ok, msg = updater.update_all(self.db)
-        self.assertFalse(ok)
-        c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT COUNT(*) FROM heroes").fetchone()[0], before)
-        self.assertIn("нет сети", c.execute("SELECT value FROM meta WHERE key='last_error'").fetchone()[0])
+        self.assertIn("source", [r[1] for r in query(old, "PRAGMA table_info(patch_changes)")])
 
 
 if __name__ == "__main__":
