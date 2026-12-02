@@ -133,7 +133,13 @@ class UpdaterTest(unittest.TestCase):
         self.db = os.path.join(self.tmp.name, "u.db")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        import gc
+        gc.collect()
+        try:
+            self.tmp.cleanup()
+        except PermissionError:
+            pass
+
 
     def fake(self, path):
         if path == "/heroStats":
