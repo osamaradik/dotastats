@@ -2,7 +2,7 @@
 {% block title %}Патч {{ p.name }}{% endblock %}
 {% block content %}
 <h1>Патч {{ p.name }}</h1>
-<p class="muted">Дата выхода: {{ p.date }}</p>
+<p class="muted">Дата выхода: {{ p.date or 'не указана' }}</p>
 <div class="filters">
   <a class="btn {{ '' if kind == '' else 'ghost' }}" href="{{ url_for('patch', name=p.name) }}">Всё</a>
   {% for k, v in KINDS.items() %}<a class="btn {{ '' if kind == k else 'ghost' }}" href="{{ url_for('patch', name=p.name, kind=k) }}">{{ v }}</a>{% endfor %}
@@ -12,9 +12,15 @@
 {% else %}
   {% for k, kv in KINDS.items() if (kind == '' or kind == k) and grouped.get(k) %}
     <h2>{{ kv }}</h2>
-    {% for cat, cv in CATEGORIES.items() if grouped[k].get(cat) %}
-      <h3>{{ cv }}</h3>
-      {% for c in grouped[k][cat] %}<div class="change {{ cat }}"><b>{{ c.target_name }}</b>: {{ c.text }}</div>{% endfor %}
+    {% for target, rows in grouped[k].items() %}
+      <div class="tgt">
+        <b>{% if k == 'hero' and target in hero_ids %}<a class="hl" href="{{ url_for('hero', hero_id=hero_ids[target]) }}">{{ target }}</a>
+           {% elif k == 'item' and target in item_ids %}<a class="hl" href="{{ url_for('item', item_id=item_ids[target]) }}">{{ target }}</a>
+           {% else %}{{ target }}{% endif %}</b>
+        <ul class="clist">
+        {% for c in rows %}<li>{% if c.category != 'change' %}<span class="tag cat-{{ c.category }}">{{ CATEGORIES[c.category] }}</span> {% endif %}{{ c.text }}</li>{% endfor %}
+        </ul>
+      </div>
     {% endfor %}
   {% else %}<p>В этой категории изменений нет.</p>{% endfor %}
 {% endif %}

@@ -50,3 +50,12 @@ form.inline{display:inline}
 .errbox{text-align:center;padding:50px 0}.errbox h1{font-size:4rem;margin:0;color:var(--accent)}
 .foot{color:var(--muted);font-size:.85rem;padding-bottom:30px}
 code{background:var(--panel);padding:1px 6px;border-radius:4px}
+.tgt{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:8px 0}
+.clist{margin:6px 0 0;padding-left:20px}.clist li{margin:3px 0}
+.cat-rework{color:var(--int);border-color:var(--int)}.cat-buff{color:var(--ok);border-color:var(--ok)}.cat-nerf{color:var(--accent);border-color:var(--accent)}
+.build h3{margin-top:0}
+.bitem{display:grid;grid-template-columns:44px 1fr 90px 52px;align-items:center;gap:8px;text-decoration:none;padding:4px 0}
+.bitem img{width:44px;height:32px;object-fit:cover;border-radius:4px;background:var(--panel)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.bn{text-align:right;font-size:.85rem}
+@media (max-width:480px){.bitem{grid-template-columns:44px 1fr 52px}.bar{display:none}}

@@ -48,8 +48,34 @@
   </section>
 </div>
 
+<h2>Популярные сборки</h2>
+{% if builds %}
+<div class="grid2">
+  {% for ph in builds %}
+  <section class="build">
+    <h3>{{ ph.label }}</h3>
+    {% for it in ph.entries %}
+    <a class="bitem" href="{{ url_for('item', item_id=it.id) }}" title="{{ it.name }}: {{ it.uses }} покупок в выборке">
+      <img src="{{ it.img|img_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <span class="bname">{{ it.name }}</span>
+      <span class="bar"><i style="width: {{ it.pct }}%"></i></span>
+      <span class="muted bn">{{ it.uses }}</span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+<p class="muted">Популярность по данным OpenDota: число покупок предмета этим героем в выборке матчей.</p>
+{% else %}
+<p class="muted">Данных о сборках пока нет. Они загружаются командой <code>python manage.py update</code> (около 3 минут).</p>
+{% endif %}
+
 <h2>Изменения по патчам</h2>
-{% for c in changes %}
-  <div class="change {{ c.category }}"><b>{{ c.patch }}</b> · {{ CATEGORIES[c.category] }}: {{ c.text }}</div>
+{% for p, rows in changes %}
+  <h3><a class="hl" href="{{ url_for('patch', name=p) }}">Патч {{ p }}</a></h3>
+  <ul class="clist">
+  {% for c in rows %}<li>{% if c.category != 'change' %}<span class="tag cat-{{ c.category }}">{{ CATEGORIES[c.category] }}</span> {% endif %}{{ c.text }}</li>{% endfor %}
+  </ul>
 {% else %}<p class="muted">Записей об изменениях пока нет.</p>{% endfor %}
+{% if total_patches > 8 and not show_all %}<p><a class="btn ghost" href="{{ url_for('hero', hero_id=h.id, patch=patch, all=1) }}">Показать все патчи ({{ total_patches }})</a></p>{% endif %}
 {% endblock %}

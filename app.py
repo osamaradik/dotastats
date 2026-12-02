@@ -8,15 +8,17 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template,
                    request, session, url_for)
 
 import config
-from db import close_db, get_db, get_meta, init_db
-from updater import update_all
+from db import close_db, get_db, get_meta, init_db, patch_key
+from updater import start_update_async
 
 ATTRS = {"str": "Сила", "agi": "Ловкость", "int": "Интеллект", "all": "Универсал"}
 ROLES_RU = {"Carry": "Керри", "Support": "Поддержка", "Nuker": "Нюкер", "Disabler": "Контроль",
             "Jungler": "Лесник", "Durable": "Стойкий", "Escape": "Побег", "Pusher": "Пушер",
             "Initiator": "Инициатор"}
-CATEGORIES = {"buff": "Усиление", "nerf": "Ослабление", "rework": "Переработка"}
-KINDS = {"hero": "Герои", "item": "Предметы"}
+CATEGORIES = {"buff": "Усиление", "nerf": "Ослабление", "rework": "Переработка", "change": "Изменение"}
+KINDS = {"general": "Общие", "hero": "Герои", "item": "Предметы"}
+PHASES = [("start_game_items", "Стартовые предметы"), ("early_game_items", "Ранняя игра"),
+          ("mid_game_items", "Середина игры"), ("late_game_items", "Поздняя игра")]
 SORTS = {"name": "по названию", "wr": "по винрейту", "pr": "по пикрейту"}
 
 
@@ -26,19 +28,34 @@ def like_pattern(q):
     return f"%{q}%"
 
 
-def latest_stats_patch(db):
-    row = db.execute("SELECT s.patch FROM hero_stats s JOIN patches p ON p.name = s.patch "
-                     "ORDER BY p.date DESC LIMIT 1").fetchone()
-    if row:
-        return row["patch"]
-    row = db.execute("SELECT patch FROM hero_stats LIMIT 1").fetchone()
-    return row["patch"] if row else None
-
-
 def stats_patches(db):
-    rows = db.execute("SELECT DISTINCT s.patch FROM hero_stats s LEFT JOIN patches p ON p.name = s.patch "
-                      "ORDER BY p.date DESC").fetchall()
-    return [r["patch"] for r in rows]
+    rows = db.execute("SELECT DISTINCT patch FROM hero_stats").fetchall()
+    return sorted((r["patch"] for r in rows), key=patch_key, reverse=True)
+
+
+def latest_stats_patch(db):
+    patches = stats_patches(db)
+    return patches[0] if patches else None
+
+
+def sorted_patches(db):
+    """Все патчи от новых к старым (по номеру версии, а не по дате)."""
+    return sorted(db.execute("SELECT * FROM patches").fetchall(), key=lambda p: patch_key(p["name"]), reverse=True)
+
+
+def hero_builds(db, hero_id, top=6):
+    """Самые популярные предметы героя по фазам игры."""
+    rows = db.execute("SELECT b.phase, b.uses, i.id, i.name, i.img FROM hero_builds b "
+                      "JOIN items i ON i.id = b.item_id WHERE b.hero_id = ? ORDER BY b.uses DESC", (hero_id,)).fetchall()
+    out = []
+    for key, label in PHASES:
+        items = [dict(r) for r in rows if r["phase"] == key][:top]
+        if items:
+            biggest = items[0]["uses"]
+            for it in items:
+                it["pct"] = round(it["uses"] * 100 / biggest)
+            out.append({"label": label, "entries": items})
+    return out
 
 
 def hero_rows(db, patch):
@@ -95,7 +112,8 @@ def create_app(test_config=None):
         patch = latest_stats_patch(db)
         heroes = [h for h in hero_rows(db, patch) if h["wr"] is not None]
         top = sorted(heroes, key=lambda h: h["wr"], reverse=True)[:8]
-        latest_patch = db.execute("SELECT * FROM patches ORDER BY date DESC LIMIT 1").fetchone()
+        all_patches = sorted_patches(db)
+        latest_patch = all_patches[0] if all_patches else None
         n_heroes = db.execute("SELECT COUNT(*) FROM heroes").fetchone()[0]
         return render_template("index.html", top=top, patch=patch, latest_patch=latest_patch, n_heroes=n_heroes)
 
@@ -136,10 +154,20 @@ def create_app(test_config=None):
         row = next((h for h in hero_rows(db, patch) if h["id"] == hero_id), None)
         if row is None:
             abort(404)
-        changes = db.execute("SELECT * FROM patch_changes WHERE kind = 'hero' AND target_name = ? "
-                             "ORDER BY patch DESC, id", (row["localized_name"],)).fetchall()
-        return render_template("hero.html", h=row, patch=patch, patches=patches,
-                               changes=changes, ROLES_RU=ROLES_RU)
+        rows = db.execute("SELECT * FROM patch_changes WHERE kind = 'hero' AND target_name = ? ORDER BY id",
+                          (row["localized_name"],)).fetchall()
+        by_patch = {}
+        for r in rows:
+            by_patch.setdefault(r["patch"], []).append(r)
+        order = sorted(by_patch, key=patch_key, reverse=True)
+        total_patches = len(order)
+        show_all = request.args.get("all") == "1"
+        if not show_all:
+            order = order[:8]
+        changes = [(p, by_patch[p]) for p in order]
+        return render_template("hero.html", h=row, patch=patch, patches=patches, changes=changes,
+                               total_patches=total_patches, show_all=show_all,
+                               builds=hero_builds(db, hero_id), ROLES_RU=ROLES_RU)
 
     @app.route("/compare")
     def compare():
@@ -186,13 +214,20 @@ def create_app(test_config=None):
             comps.append({"key": k, "id": c["id"] if c else None, "name": c["name"] if c else k})
         changes = db.execute("SELECT * FROM patch_changes WHERE kind = 'item' AND target_name = ? "
                              "ORDER BY patch DESC, id", (it["name"],)).fetchall()
-        return render_template("item.html", it=it, comps=comps, changes=changes)
+        buyers = db.execute("SELECT h.id, h.localized_name, SUM(b.uses) AS uses FROM hero_builds b "
+                            "JOIN heroes h ON h.id = b.hero_id WHERE b.item_id = ? "
+                            "GROUP BY h.id ORDER BY uses DESC LIMIT 8", (item_id,)).fetchall()
+        by_patch = {}
+        for c in changes:
+            by_patch.setdefault(c["patch"], []).append(c)
+        grouped_changes = [(p, by_patch[p]) for p in sorted(by_patch, key=patch_key, reverse=True)[:8]]
+        return render_template("item.html", it=it, comps=comps, changes=grouped_changes, buyers=buyers)
 
     @app.route("/patches")
     def patches():
         db = get_db()
-        rows = db.execute("SELECT p.*, (SELECT COUNT(*) FROM patch_changes c WHERE c.patch = p.name) AS n "
-                          "FROM patches p ORDER BY p.date DESC").fetchall()
+        counts = {r["patch"]: r["n"] for r in db.execute("SELECT patch, COUNT(*) AS n FROM patch_changes GROUP BY patch")}
+        rows = [{"name": p["name"], "date": p["date"], "n": counts.get(p["name"], 0)} for p in sorted_patches(db)]
         return render_template("patches.html", patches=rows)
 
     @app.route("/patch/<path:name>")
@@ -204,10 +239,14 @@ def create_app(test_config=None):
         rows = db.execute("SELECT * FROM patch_changes WHERE patch = ? ORDER BY id", (name,)).fetchall()
         grouped = {}
         for r in rows:
-            grouped.setdefault(r["kind"], {}).setdefault(r["category"], []).append(r)
+            grouped.setdefault(r["kind"], {}).setdefault(r["target_name"], []).append(r)
+        for k in grouped:  # внутри раздела — по алфавиту
+            grouped[k] = dict(sorted(grouped[k].items()))
         kind = request.args.get("kind", "")
-        return render_template("patch.html", p=p, grouped=grouped, total=len(rows),
-                               kind=kind if kind in KINDS else "")
+        hero_ids = {h["localized_name"]: h["id"] for h in db.execute("SELECT id, localized_name FROM heroes")}
+        item_ids = {i["name"]: i["id"] for i in db.execute("SELECT id, name FROM items")}
+        return render_template("patch.html", p=p, grouped=grouped, total=len(rows), hero_ids=hero_ids,
+                               item_ids=item_ids, kind=kind if kind in KINDS else "")
 
     @app.route("/search")
     def search():
@@ -248,7 +287,7 @@ def create_app(test_config=None):
         db = get_db()
         if not is_admin():
             return render_template("admin_login.html")
-        patches = db.execute("SELECT name FROM patches ORDER BY date DESC").fetchall()
+        patches = sorted_patches(db)
         changes = db.execute("SELECT * FROM patch_changes ORDER BY patch DESC, id DESC LIMIT 50").fetchall()
         return render_template("admin.html", patches=patches, changes=changes,
                                last_error=get_meta(db, "last_error", ""))
@@ -302,8 +341,11 @@ def create_app(test_config=None):
         check_csrf()
         if not is_admin():
             abort(403)
-        ok, msg = update_all(app.config["DATABASE"])
-        flash(msg, "ok" if ok else "error")
+        if start_update_async(app.config["DATABASE"]):
+            flash("Обновление запущено в фоне (герои, патчи, сборки), это займёт около 3 минут. "
+                  "Обновите страницу позже.", "ok")
+        else:
+            flash("Обновление уже выполняется.", "error")
         return redirect(url_for("admin"))
 
     # ---------- страницы ошибок ----------
@@ -334,9 +376,11 @@ def create_app(test_config=None):
 
 def start_background_updater(app):
     """Периодическое обновление данных в фоне (модуль загрузки данных из лабораторной 7)."""
+    from updater import update_everything
+
     def loop():
         while True:
-            update_all(app.config["DATABASE"])
+            update_everything(app.config["DATABASE"])
             time.sleep(config.UPDATE_INTERVAL_HOURS * 3600)
     threading.Thread(target=loop, daemon=True, name="data-updater").start()
 

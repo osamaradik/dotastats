@@ -57,6 +57,10 @@ def seed(db_path):
         conn.execute("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?)",
                      (iid, key, name, cost, f"/apps/dota2/images/dota_react/items/{key}.png", notes, comps))
     conn.executemany("INSERT OR REPLACE INTO patches VALUES (?,?)", PATCHES)
+    for hid, *_ in HEROES:  # демо-сборки: случайные предметы из демо-каталога
+        for phase in ("start_game_items", "early_game_items", "mid_game_items", "late_game_items"):
+            for iid, *_ in rng.sample(ITEMS, 4):
+                conn.execute("INSERT OR REPLACE INTO hero_builds VALUES (?,?,?,?)", (hid, phase, iid, rng.randint(200, 5000)))
     if conn.execute("SELECT COUNT(*) FROM patch_changes").fetchone()[0] == 0:
         conn.executemany("INSERT INTO patch_changes(patch,kind,target_name,category,text) VALUES (?,?,?,?,?)", CHANGES)
     set_meta(conn, "last_update", "демо-данные (не загружены из OpenDota)")

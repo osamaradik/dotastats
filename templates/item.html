@@ -9,7 +9,17 @@
 <h2>Рецепт</h2>
 {% if comps %}<ul>{% for c in comps %}<li>{% if c.id %}<a class="hl" href="{{ url_for('item', item_id=c.id) }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}</li>{% endfor %}</ul>
 {% else %}<p class="muted">Предмет не собирается из компонентов.</p>{% endif %}
+{% if buyers %}
+<h2>Чаще всего покупают</h2>
+<div class="cards">
+  {% for b in buyers %}<a class="card" href="{{ url_for('hero', hero_id=b.id) }}"><b>{{ b.localized_name }}</b><span class="muted">{{ b.uses }} покупок</span></a>{% endfor %}
+</div>
+{% endif %}
 <h2>Изменения по патчам</h2>
-{% for c in changes %}<div class="change {{ c.category }}"><b>{{ c.patch }}</b> · {{ CATEGORIES[c.category] }}: {{ c.text }}</div>
+{% for p, rows in changes %}
+  <h3><a class="hl" href="{{ url_for('patch', name=p) }}">Патч {{ p }}</a></h3>
+  <ul class="clist">
+  {% for c in rows %}<li>{% if c.category != 'change' %}<span class="tag cat-{{ c.category }}">{{ CATEGORIES[c.category] }}</span> {% endif %}{{ c.text }}</li>{% endfor %}
+  </ul>
 {% else %}<p class="muted">Записей об изменениях пока нет.</p>{% endfor %}
 {% endblock %}

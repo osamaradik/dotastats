@@ -1,5 +1,6 @@
 """Работа с базой данных SQLite."""
 import os
+import re
 import sqlite3
 
 from flask import current_app, g
@@ -44,8 +45,16 @@ CREATE TABLE IF NOT EXISTS patch_changes (
     patch TEXT NOT NULL,
     kind TEXT NOT NULL,                  -- hero / item
     target_name TEXT NOT NULL,
-    category TEXT NOT NULL,              -- buff / nerf / rework
-    text TEXT NOT NULL
+    category TEXT NOT NULL,              -- buff / nerf / rework / change
+    text TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'admin' -- admin (внесено вручную) / import (загружено автоматически)
+);
+CREATE TABLE IF NOT EXISTS hero_builds (
+    hero_id INTEGER NOT NULL REFERENCES heroes(id),
+    phase TEXT NOT NULL,                 -- start_game_items / early_game_items / mid_game_items / late_game_items
+    item_id INTEGER NOT NULL,
+    uses INTEGER NOT NULL,
+    PRIMARY KEY (hero_id, phase, item_id)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -80,8 +89,20 @@ def close_db(_exc=None):
 def init_db(path):
     conn = connect(path)
     conn.executescript(SCHEMA)
+    # миграция для баз, созданных первой версией проекта (без столбца source)
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(patch_changes)")]
+    if "source" not in cols:
+        conn.execute("ALTER TABLE patch_changes ADD COLUMN source TEXT NOT NULL DEFAULT 'admin'")
     conn.commit()
     conn.close()
+
+
+def patch_key(name):
+    """Ключ сортировки патчей: '7.41f' -> (7, 41, 'f'). Нестандартные названия идут в начало."""
+    m = re.match(r"^(\d+)\.(\d+)([a-z]*)$", name or "")
+    if not m:
+        return (-1, 0, name or "")
+    return (int(m.group(1)), int(m.group(2)), m.group(3))
 
 
 def set_meta(conn, key, value):
