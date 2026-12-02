@@ -101,10 +101,41 @@ def _pretty(key):
     return key.replace("_", " ").title()
 
 
+NAME_KEYS = ("name", "dname", "localized_name", "hero", "item", "key", "id")
+
+
+def _lines(value):
+    """Все строки из произвольно вложенной структуры (строка, список, словарь)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _lines(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _lines(v)
+
+
+def _entries(container):
+    """Пары (ключ, содержимое): из словаря или из списка словарей/строк (формат источника менялся)."""
+    if isinstance(container, dict):
+        return list(container.items())
+    out = []
+    if isinstance(container, list):
+        for el in container:
+            if isinstance(el, dict):
+                name = next((str(el[k]) for k in NAME_KEYS if isinstance(el.get(k), (str, int)) and el.get(k) != ""), "")
+                out.append((name, {k: v for k, v in el.items() if k not in NAME_KEYS}))
+            elif isinstance(el, str):
+                out.append(("", el))
+    return out
+
+
 def parse_patchnotes(raw, hero_names=None, item_names=None):
     """patchnotes.json -> список (патч, тип, объект, категория, текст).
 
-    Структура источника: {"7_41": {"general": [...], "items": {ключ: [...]}, "heroes": {ключ: {раздел: [...]}}}}
+    Основная структура источника: {"7_41": {"general": [...], "items": {ключ: [...]}, "heroes": {ключ: {раздел: [...]}}}},
+    но у новых патчей вложенность другая, поэтому строки собираются обходом любой структуры.
     """
     hero_names, item_names = hero_names or {}, item_names or {}
     rows, seen = [], set()
@@ -123,15 +154,19 @@ def parse_patchnotes(raw, hero_names=None, item_names=None):
         if not isinstance(body, dict):
             continue
         patch = pkey.replace("_", ".")
-        for line in body.get("general") or []:
-            add(patch, "general", "Общее", line)
-        for ikey, lines in (body.get("items") or {}).items():
-            for line in lines or []:
-                add(patch, "item", item_names.get(ikey, _pretty(ikey)), line)
-        for hkey, sections in (body.get("heroes") or {}).items():
-            for _section, lines in (sections or {}).items():
-                for line in lines or []:
-                    add(patch, "hero", hero_names.get(hkey, _pretty(hkey)), line)
+        try:
+            for line in _lines(body.get("general")):
+                add(patch, "general", "Общее", line)
+            for ikey, content in _entries(body.get("items")):
+                target = item_names.get(ikey) or (_pretty(ikey) if ikey else "Общее")
+                for line in _lines(content):
+                    add(patch, "item", target, line)
+            for hkey, content in _entries(body.get("heroes")):
+                target = hero_names.get(hkey) or (_pretty(hkey) if hkey else "Общее")
+                for line in _lines(content):
+                    add(patch, "hero", target, line)
+        except Exception as exc:  # один необычный патч не должен ломать загрузку остальных
+            log.warning("Патч %s пропущен: %s", pkey, exc)
     return rows
 
 
@@ -161,6 +196,8 @@ def import_patchnotes(conn, raw):
                   for r in conn.execute("SELECT name, localized_name FROM heroes")}
     item_names = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM items")}
     rows = parse_patchnotes(raw, hero_names, item_names)
+    if not rows:
+        raise ValueError("не удалось распознать формат файла патчей")
     # заменяем только автоматически загруженные записи; внесённое вручную остаётся
     conn.execute("DELETE FROM patch_changes WHERE source = 'import'")
     conn.executemany("INSERT INTO patch_changes(patch, kind, target_name, category, text, source) "

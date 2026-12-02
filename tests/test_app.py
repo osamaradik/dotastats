@@ -225,6 +225,22 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(query(self.db, "SELECT COUNT(*) FROM heroes")[0][0], before)
         self.assertIn("нет сети", query(self.db, "SELECT value FROM meta WHERE key='last_error'")[0][0])
 
+    def test_patchnotes_odd_shapes(self):
+        """Формат источника менялся: списки вместо словарей, вложенные словари, числа среди строк."""
+        raw = {"7_50": {"general": "одна строка", "items": [{"name": "blink", "notes": ["Cooldown 15"]}, "Просто строка"],
+                        "heroes": {"axe": ["Base damage +2"], "antimage": {"abilities": {"x": ["Nerf 1"]}, "n": 5}}},
+               "7_51": {"general": {"a": ["Из словаря"]}, "items": {}, "heroes": [{"hero": "Axe", "changes": ["Глубже"]}]},
+               "bad": 5}
+        rows = updater.parse_patchnotes(raw, {"axe": "Axe"}, {"blink": "Blink Dagger"})
+        texts = {(r[0], r[1], r[2], r[4]) for r in rows}
+        self.assertIn(("7.50", "general", "Общее", "одна строка"), texts)
+        self.assertIn(("7.50", "item", "Blink Dagger", "Cooldown 15"), texts)
+        self.assertIn(("7.50", "item", "Общее", "Просто строка"), texts)
+        self.assertIn(("7.50", "hero", "Axe", "Base damage +2"), texts)
+        self.assertIn(("7.50", "hero", "Antimage", "Nerf 1"), texts)
+        self.assertIn(("7.51", "general", "Общее", "Из словаря"), texts)
+        self.assertIn(("7.51", "hero", "Axe", "Глубже"), texts)
+
     def test_parse_builds(self):
         rows = updater.parse_builds(1, {"start_game_items": {"44": 10, "x": 5, "16": 30}, "mid_game_items": {"1": 0}})
         self.assertEqual(rows, [(1, "start_game_items", 16, 30), (1, "start_game_items", 44, 10)])
